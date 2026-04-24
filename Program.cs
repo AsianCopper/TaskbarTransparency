@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text.Json;
 
 namespace TaskbarTransparency;
 
@@ -8,6 +9,16 @@ static class Program
     static void Main()
     {
         ApplicationConfiguration.Initialize();
+        
+        // Ensure only one instance runs
+        using var mutex = new Mutex(true, "TaskbarTransparency_SingleInstance", out bool createdNew);
+        if (!createdNew)
+        {
+            MessageBox.Show("Taskbar Transparency is already running!\nCheck the system tray icon.", 
+                "Already Running", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        
         Application.Run(new MainForm());
     }
 }
@@ -16,168 +27,230 @@ public class MainForm : Form
 {
     private NotifyIcon trayIcon;
     private ContextMenuStrip trayMenu;
-    private bool isTransparent = false;
     private System.Windows.Forms.Timer checkTimer;
+    private Settings settings;
+    private SettingsForm? settingsForm;
+    
+    private IntPtr mainTaskbarHandle = IntPtr.Zero;
+    private List<IntPtr> secondaryTaskbarHandles = new();
 
-    // Windows API constants
-    private const int GWL_EXSTYLE = -20;
-    private const uint WS_EX_LAYERED = 0x80000;
-    private const uint LWA_ALPHA = 0x2;
-    private const uint LWA_COLORKEY = 0x1;
-
-    // Accent State for SetWindowCompositionAttribute
-    private enum AccentState
-    {
-        ACCENT_DISABLED = 0,
-        ACCENT_ENABLE_GRADIENT = 1,
-        ACCENT_ENABLE_TRANSPARENTGRADIENT = 2,
-        ACCENT_ENABLE_BLURBEHIND = 3,
-        ACCENT_ENABLE_ACRYLICBLURBEHIND = 4,
-        ACCENT_INVALID_STATE = 5
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct AccentPolicy
-    {
-        public AccentState AccentState;
-        public uint AccentFlags;
-        public uint GradientColor;
-        public uint AnimationId;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct WindowCompositionAttributeData
-    {
-        public int Attribute;
-        public IntPtr Data;
-        public int SizeOfData;
-    }
-
+    // Windows API
     [DllImport("user32.dll")]
     private static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WindowCompositionAttributeData data);
 
     [DllImport("user32.dll", SetLastError = true)]
-    private static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+    private static extern IntPtr FindWindow(string lpClassName, string? lpWindowName);
 
     [DllImport("user32.dll", SetLastError = true)]
-    private static extern IntPtr FindWindowEx(IntPtr parentHandle, IntPtr childAfter, string className, string windowTitle);
+    private static extern IntPtr FindWindowEx(IntPtr parentHandle, IntPtr childAfter, string className, string? windowTitle);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
 
     public MainForm()
     {
-        // Hide the main form window
-        this.WindowState = FormWindowState.Minimized;
-        this.ShowInTaskbar = false;
-        this.FormBorderStyle = FormBorderStyle.SizableToolWindow;
-        this.Size = new Size(1, 1);
-
+        WindowState = FormWindowState.Minimized;
+        ShowInTaskbar = false;
+        FormBorderStyle = FormBorderStyle.SizableToolWindow;
+        Size = new Size(1, 1);
+        
+        LoadSettings();
         InitializeTrayIcon();
         InitializeTimer();
+        
+        if (settings.Enabled)
+        {
+            ApplyTransparency();
+        }
+    }
 
-        // Apply transparency on startup
-        ApplyTransparency();
+    private void LoadSettings()
+    {
+        string configPath = GetConfigPath();
+        if (File.Exists(configPath))
+        {
+            try
+            {
+                string json = File.ReadAllText(configPath);
+                settings = JsonSerializer.Deserialize<Settings>(json) ?? new Settings();
+            }
+            catch
+            {
+                settings = new Settings();
+            }
+        }
+        else
+        {
+            settings = new Settings();
+        }
+    }
+
+    private void SaveSettings()
+    {
+        try
+        {
+            string configPath = GetConfigPath();
+            string json = JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true });
+            File.WriteAllText(configPath, json);
+        }
+        catch { }
+    }
+
+    private string GetConfigPath()
+    {
+        string appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string appFolder = Path.Combine(appData, "TaskbarTransparency");
+        Directory.CreateDirectory(appFolder);
+        return Path.Combine(appFolder, "settings.json");
     }
 
     private void InitializeTrayIcon()
     {
         trayMenu = new ContextMenuStrip();
         
-        var toggleItem = new ToolStripMenuItem("Toggle Transparency", null, ToggleTransparency);
-        toggleItem.Checked = true;
+        // Toggle item
+        var toggleItem = new ToolStripMenuItem("Enable Transparency", null, ToggleTransparency)
+        {
+            Checked = settings.Enabled
+        };
         trayMenu.Items.Add(toggleItem);
         
         trayMenu.Items.Add(new ToolStripSeparator());
         
-        var startupItem = new ToolStripMenuItem("Run on Startup", null, ToggleStartup);
-        startupItem.Checked = IsStartupEnabled();
+        // Settings
+        trayMenu.Items.Add("Settings...", null, OpenSettings);
+        
+        trayMenu.Items.Add(new ToolStripSeparator());
+        
+        // Startup
+        var startupItem = new ToolStripMenuItem("Run on Startup", null, ToggleStartup)
+        {
+            Checked = IsStartupEnabled()
+        };
         trayMenu.Items.Add(startupItem);
         
         trayMenu.Items.Add(new ToolStripSeparator());
         
+        // About
+        trayMenu.Items.Add("About", null, ShowAbout);
+        
+        // Exit
         trayMenu.Items.Add("Exit", null, OnExit);
+
+        // Create icon from resources or use default
+        Icon appIcon;
+        try
+        {
+            // Try to load embedded icon
+            appIcon = SystemIcons.Application;
+        }
+        catch
+        {
+            appIcon = SystemIcons.Application;
+        }
 
         trayIcon = new NotifyIcon
         {
             Text = "Taskbar Transparency",
-            Icon = SystemIcons.Application,
+            Icon = appIcon,
             ContextMenuStrip = trayMenu,
             Visible = true
         };
 
-        trayIcon.DoubleClick += ToggleTransparency;
+        trayIcon.DoubleClick += OpenSettings;
     }
 
     private void InitializeTimer()
     {
-        checkTimer = new System.Windows.Forms.Timer();
-        checkTimer.Interval = 1000; // Check every second
-        checkTimer.Tick += (s, e) => 
+        checkTimer = new System.Windows.Forms.Timer
         {
-            if (isTransparent)
+            Interval = settings.CheckInterval
+        };
+        checkTimer.Tick += (s, e) =>
+        {
+            if (settings.Enabled)
             {
+                // Check if taskbar handles need refreshing
+                if (!IsWindow(mainTaskbarHandle) || !IsWindowVisible(mainTaskbarHandle))
+                {
+                    RefreshTaskbarHandles();
+                }
                 ApplyTransparency();
             }
         };
         checkTimer.Start();
     }
 
+    private void RefreshTaskbarHandles()
+    {
+        mainTaskbarHandle = FindWindow("Shell_TrayWnd", null);
+        secondaryTaskbarHandles.Clear();
+        
+        IntPtr secondaryTaskbar = IntPtr.Zero;
+        while ((secondaryTaskbar = FindWindowEx(IntPtr.Zero, secondaryTaskbar, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
+        {
+            secondaryTaskbarHandles.Add(secondaryTaskbar);
+        }
+    }
+
     private void ApplyTransparency()
     {
-        try
+        if (mainTaskbarHandle == IntPtr.Zero)
         {
-            // Find the main taskbar
-            IntPtr taskbarHandle = FindWindow("Shell_TrayWnd", null);
-            if (taskbarHandle != IntPtr.Zero)
-            {
-                EnableTransparency(taskbarHandle);
-            }
-
-            // Find secondary taskbars (for multi-monitor setups)
-            IntPtr secondaryTaskbar = IntPtr.Zero;
-            while ((secondaryTaskbar = FindWindowEx(IntPtr.Zero, secondaryTaskbar, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
-            {
-                EnableTransparency(secondaryTaskbar);
-            }
-
-            isTransparent = true;
+            RefreshTaskbarHandles();
         }
-        catch (Exception ex)
+
+        if (mainTaskbarHandle != IntPtr.Zero && IsWindow(mainTaskbarHandle))
         {
-            // Silently fail - taskbar might not be accessible
+            EnableTransparency(mainTaskbarHandle);
+        }
+
+        foreach (var handle in secondaryTaskbarHandles)
+        {
+            if (IsWindow(handle))
+            {
+                EnableTransparency(handle);
+            }
         }
     }
 
     private void EnableTransparency(IntPtr hwnd)
     {
-        var accent = new AccentPolicy
+        try
         {
-            AccentState = AccentState.ACCENT_ENABLE_TRANSPARENTGRADIENT,
-            AccentFlags = 2,
-            GradientColor = 0x00FFFFFF, // Fully transparent
-            AnimationId = 0
-        };
+            var accent = new AccentPolicy
+            {
+                AccentState = settings.AccentState,
+                AccentFlags = settings.AccentFlags,
+                GradientColor = settings.GradientColor,
+                AnimationId = 0
+            };
 
-        int accentStructSize = Marshal.SizeOf(accent);
-        IntPtr accentPtr = Marshal.AllocHGlobal(accentStructSize);
-        Marshal.StructureToPtr(accent, accentPtr, false);
+            int accentStructSize = Marshal.SizeOf(accent);
+            IntPtr accentPtr = Marshal.AllocHGlobal(accentStructSize);
+            Marshal.StructureToPtr(accent, accentPtr, false);
 
-        var data = new WindowCompositionAttributeData
-        {
-            Attribute = 19, // WCA_ACCENT_POLICY
-            SizeOfData = accentStructSize,
-            Data = accentPtr
-        };
+            var data = new WindowCompositionAttributeData
+            {
+                Attribute = 19, // WCA_ACCENT_POLICY
+                SizeOfData = accentStructSize,
+                Data = accentPtr
+            };
 
-        SetWindowCompositionAttribute(hwnd, ref data);
-        Marshal.FreeHGlobal(accentPtr);
+            SetWindowCompositionAttribute(hwnd, ref data);
+            Marshal.FreeHGlobal(accentPtr);
+        }
+        catch { }
     }
 
     private void DisableTransparency()
     {
         try
         {
-            // Find the main taskbar
-            IntPtr taskbarHandle = FindWindow("Shell_TrayWnd", null);
-            if (taskbarHandle != IntPtr.Zero)
+            if (mainTaskbarHandle != IntPtr.Zero && IsWindow(mainTaskbarHandle))
             {
                 var accent = new AccentPolicy
                 {
@@ -198,31 +271,92 @@ public class MainForm : Form
                     Data = accentPtr
                 };
 
-                SetWindowCompositionAttribute(taskbarHandle, ref data);
+                SetWindowCompositionAttribute(mainTaskbarHandle, ref data);
                 Marshal.FreeHGlobal(accentPtr);
             }
 
-            isTransparent = false;
+            foreach (var handle in secondaryTaskbarHandles)
+            {
+                if (IsWindow(handle))
+                {
+                    var accent = new AccentPolicy
+                    {
+                        AccentState = AccentState.ACCENT_DISABLED,
+                        AccentFlags = 0,
+                        GradientColor = 0,
+                        AnimationId = 0
+                    };
+
+                    int accentStructSize = Marshal.SizeOf(accent);
+                    IntPtr accentPtr = Marshal.AllocHGlobal(accentStructSize);
+                    Marshal.StructureToPtr(accent, accentPtr, false);
+
+                    var data = new WindowCompositionAttributeData
+                    {
+                        Attribute = 19,
+                        SizeOfData = accentStructSize,
+                        Data = accentPtr
+                    };
+
+                    SetWindowCompositionAttribute(handle, ref data);
+                    Marshal.FreeHGlobal(accentPtr);
+                }
+            }
         }
-        catch (Exception ex)
-        {
-            // Silently fail
-        }
+        catch { }
     }
 
     private void ToggleTransparency(object? sender, EventArgs e)
     {
-        if (isTransparent)
+        settings.Enabled = !settings.Enabled;
+        SaveSettings();
+
+        var item = (ToolStripMenuItem)trayMenu.Items[0]!;
+        item.Checked = settings.Enabled;
+        item.Text = settings.Enabled ? "Disable Transparency" : "Enable Transparency";
+
+        if (settings.Enabled)
         {
-            DisableTransparency();
-            trayMenu.Items[0].Text = "Enable Transparency";
-            ((ToolStripMenuItem)trayMenu.Items[0]).Checked = false;
+            ApplyTransparency();
         }
         else
         {
+            DisableTransparency();
+        }
+    }
+
+    private void OpenSettings(object? sender, EventArgs e)
+    {
+        if (settingsForm == null || settingsForm.IsDisposed)
+        {
+            settingsForm = new SettingsForm(settings, OnSettingsChanged);
+            settingsForm.Show();
+        }
+        else
+        {
+            settingsForm.BringToFront();
+            settingsForm.WindowState = FormWindowState.Normal;
+        }
+    }
+
+    private void OnSettingsChanged(Settings newSettings)
+    {
+        settings = newSettings;
+        SaveSettings();
+        
+        checkTimer.Interval = settings.CheckInterval;
+        
+        var toggleItem = (ToolStripMenuItem)trayMenu.Items[0]!;
+        toggleItem.Checked = settings.Enabled;
+        toggleItem.Text = settings.Enabled ? "Disable Transparency" : "Enable Transparency";
+
+        if (settings.Enabled)
+        {
             ApplyTransparency();
-            trayMenu.Items[0].Text = "Disable Transparency";
-            ((ToolStripMenuItem)trayMenu.Items[0]).Checked = true;
+        }
+        else
+        {
+            DisableTransparency();
         }
     }
 
@@ -234,10 +368,9 @@ public class MainForm : Form
         );
 
         var item = (ToolStripMenuItem)sender!;
-        
+
         if (item.Checked)
         {
-            // Disable startup
             if (File.Exists(startupPath))
             {
                 File.Delete(startupPath);
@@ -246,7 +379,6 @@ public class MainForm : Form
         }
         else
         {
-            // Enable startup
             CreateShortcut(startupPath);
             item.Checked = true;
         }
@@ -263,19 +395,34 @@ public class MainForm : Form
 
     private void CreateShortcut(string shortcutPath)
     {
-        // Use WScript.Shell to create shortcut
-        dynamic? shell = Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("72C24DD5-D70A-438B-8A42-98424B88AFB8")));
-        if (shell != null)
+        try
         {
-            dynamic? shortcut = shell.CreateShortcut(shortcutPath);
-            if (shortcut != null)
+            dynamic? shell = Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("72C24DD5-D70A-438B-8A42-98424B88AFB8"))!);
+            if (shell != null)
             {
-                shortcut.TargetPath = Application.ExecutablePath;
-                shortcut.WorkingDirectory = Application.StartupPath;
-                shortcut.Description = "Taskbar Transparency";
-                shortcut.Save();
+                dynamic? shortcut = shell.CreateShortcut(shortcutPath);
+                if (shortcut != null)
+                {
+                    shortcut.TargetPath = Application.ExecutablePath;
+                    shortcut.WorkingDirectory = Application.StartupPath;
+                    shortcut.Description = "Taskbar Transparency";
+                    shortcut.Save();
+                }
             }
         }
+        catch { }
+    }
+
+    private void ShowAbout(object? sender, EventArgs e)
+    {
+        MessageBox.Show(
+            "Taskbar Transparency v1.1\n\n" +
+            "A lightweight Windows utility that makes your taskbar fully transparent.\n\n" +
+            "GitHub: https://github.com/AsianCopper/TaskbarTransparency\n\n" +
+            "MIT License",
+            "About Taskbar Transparency",
+            MessageBoxButtons.OK,
+            MessageBoxIcon.Information);
     }
 
     private void OnExit(object? sender, EventArgs e)
@@ -290,7 +437,7 @@ public class MainForm : Form
         if (e.CloseReason == CloseReason.UserClosing)
         {
             e.Cancel = true;
-            this.Hide();
+            Hide();
         }
         base.OnFormClosing(e);
     }
@@ -302,7 +449,48 @@ public class MainForm : Form
             trayIcon?.Dispose();
             trayMenu?.Dispose();
             checkTimer?.Dispose();
+            settingsForm?.Dispose();
         }
         base.Dispose(disposing);
     }
+}
+
+// Settings class
+public class Settings
+{
+    public bool Enabled { get; set; } = true;
+    public AccentState AccentState { get; set; } = AccentState.ACCENT_ENABLE_TRANSPARENTGRADIENT;
+    public uint AccentFlags { get; set; } = 2;
+    public uint GradientColor { get; set; } = 0x00FFFFFF;
+    public int CheckInterval { get; set; } = 1000;
+    public int Opacity { get; set; } = 100;
+}
+
+// Accent State enum
+public enum AccentState
+{
+    ACCENT_DISABLED = 0,
+    ACCENT_ENABLE_GRADIENT = 1,
+    ACCENT_ENABLE_TRANSPARENTGRADIENT = 2,
+    ACCENT_ENABLE_BLURBEHIND = 3,
+    ACCENT_ENABLE_ACRYLICBLURBEHIND = 4,
+    ACCENT_INVALID_STATE = 5
+}
+
+// Windows API structures
+[StructLayout(LayoutKind.Sequential)]
+public struct AccentPolicy
+{
+    public AccentState AccentState;
+    public uint AccentFlags;
+    public uint GradientColor;
+    public uint AnimationId;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct WindowCompositionAttributeData
+{
+    public int Attribute;
+    public IntPtr Data;
+    public int SizeOfData;
 }

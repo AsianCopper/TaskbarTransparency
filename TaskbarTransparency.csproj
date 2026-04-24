@@ -7,10 +7,25 @@
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    
+    <!-- Publishing options -->
     <PublishSingleFile>true</PublishSingleFile>
     <SelfContained>true</SelfContained>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <PublishReadyToRun>true</PublishReadyToRun>
+    
+    <!-- Assembly info -->
+    <AssemblyTitle>Taskbar Transparency</AssemblyTitle>
+    <AssemblyDescription>Make your Windows taskbar fully transparent</AssemblyDescription>
+    <AssemblyVersion>1.1.0</AssemblyVersion>
+    <FileVersion>1.1.0</FileVersion>
+    <Product>Taskbar Transparency</Product>
+    <Company>AsianCopper</Company>
+    <Copyright>Copyright © 2025</Copyright>
   </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.Text.Json" Version="8.0.0" />
+  </ItemGroup>
 
 </Project>

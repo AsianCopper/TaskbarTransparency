@@ -9,11 +9,18 @@ A lightweight Windows utility that makes your taskbar fully transparent instead 
 ## Features
 
 - **Full Transparency**: Makes the taskbar completely transparent
-- **System Tray Control**: Easy access via system tray icon
+- **Multiple Styles**: Choose from Transparent, Gradient, Blur, or Acrylic effects
+- **Opacity Control**: Adjust transparency level with a slider
+- **Settings Window**: Easy-to-use GUI for configuration
+- **System Tray Control**: Quick access via system tray icon
 - **Multi-Monitor Support**: Works with multiple displays
 - **Auto-Start**: Optional startup with Windows
 - **Lightweight**: Minimal resource usage
 - **No Installation**: Single executable file
+
+## Screenshots
+
+*Coming soon - showing different transparency styles*
 
 ## Requirements
 
@@ -27,11 +34,23 @@ Download the latest release from the [Releases](../../releases) page.
 ## Usage
 
 1. Run `TaskbarTransparency.exe`
-2. The taskbar will become transparent immediately
+2. The taskbar will become transparent immediately (default settings)
 3. Access settings via the system tray icon:
-   - **Toggle Transparency**: Enable/disable the effect
+   - **Enable/Disable Transparency**: Toggle the effect on/off
+   - **Settings...**: Open the settings window to customize
    - **Run on Startup**: Automatically start with Windows
+   - **About**: Show application information
    - **Exit**: Close the application
+
+### Settings Options
+
+- **Transparency Style**:
+  - *Fully Transparent*: Complete transparency
+  - *Transparent Gradient*: Gradient transparency effect
+  - *Blur Behind*: Blurred background (Windows 10 style)
+  - *Acrylic Blur*: Acrylic blur effect (Windows 11 style)
+
+- **Opacity Level**: Adjust how transparent the taskbar appears (0-100%)
 
 ## Building from Source
 
@@ -43,7 +62,7 @@ Download the latest release from the [Releases](../../releases) page.
 
 ```bash
 # Clone the repository
-git clone https://github.com/ASIACOPPER/TaskbarTransparency.git
+git clone https://github.com/AsianCopper/TaskbarTransparency.git
 cd TaskbarTransparency
 
 # Build the project
@@ -57,10 +76,10 @@ The executable will be in `bin/Release/net8.0-windows/win-x64/publish/`
 
 ## How It Works
 
-This tool uses the Windows API `SetWindowCompositionAttribute` to modify the taskbar's composition attributes, enabling true transparency. It works by:
+This tool uses the Windows API `SetWindowCompositionAttribute` to modify the taskbar's composition attributes. It works by:
 
 1. Finding the taskbar window handle (`Shell_TrayWnd`)
-2. Setting the accent policy to `ACCENT_ENABLE_TRANSPARENTGRADIENT`
+2. Setting the accent policy to the desired transparency style
 3. Continuously monitoring to maintain the effect
 
 ## Compatibility
@@ -73,6 +92,23 @@ This tool uses the Windows API `SetWindowCompositionAttribute` to modify the tas
 
 - Windows updates may reset the transparency effect - just restart the app
 - Some antivirus software may flag the app due to its use of Windows API hooks
+- The effect is temporary and only lasts while the app is running
+
+## Changelog
+
+### v1.1.0
+- Added settings window with GUI
+- Multiple transparency styles (Transparent, Gradient, Blur, Acrylic)
+- Opacity level control
+- Settings persistence (saved to JSON)
+- Single instance enforcement
+- Improved multi-monitor support
+
+### v1.0.0
+- Initial release
+- Basic transparency functionality
+- System tray control
+- Auto-start option
 
 ## License
 
@@ -86,3 +122,7 @@ Contributions are welcome! Feel free to open issues or submit pull requests.
 
 - Inspired by various taskbar customization tools in the Windows community
 - Uses undocumented Windows APIs for composition effects
+
+## Support
+
+If you encounter any issues or have suggestions, please [open an issue](../../issues).

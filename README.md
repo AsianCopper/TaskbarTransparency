@@ -96,6 +96,14 @@ This tool uses the Windows API `SetWindowCompositionAttribute` to modify the tas
 
 ## Changelog
 
+### v1.2.0
+- Fixed style mapping: "Fully Transparent" now correctly uses transparent gradient effect
+- Fixed opacity slider: left = fully transparent (0%), right = fully opaque (100%)
+- Added Windows 11 compatibility declaration in manifest
+- Removed vulnerable System.Text.Json dependency (included in .NET 8 runtime)
+- Fixed Settings model consistency (Opacity default aligns with GradientColor)
+- Fixed nullable reference warnings
+
 ### v1.1.0
 - Added settings window with GUI
 - Multiple transparency styles (Transparent, Gradient, Blur, Acrylic)

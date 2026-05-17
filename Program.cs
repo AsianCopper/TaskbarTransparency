@@ -25,10 +25,10 @@ static class Program
 
 public class MainForm : Form
 {
-    private NotifyIcon trayIcon;
-    private ContextMenuStrip trayMenu;
-    private System.Windows.Forms.Timer checkTimer;
-    private Settings settings;
+    private NotifyIcon trayIcon = null!;
+    private ContextMenuStrip trayMenu = null!;
+    private System.Windows.Forms.Timer checkTimer = null!;
+    private Settings settings = new();
     private SettingsForm? settingsForm;
     
     private IntPtr mainTaskbarHandle = IntPtr.Zero;
@@ -463,7 +463,7 @@ public class Settings
     public uint AccentFlags { get; set; } = 2;
     public uint GradientColor { get; set; } = 0x00FFFFFF;
     public int CheckInterval { get; set; } = 1000;
-    public int Opacity { get; set; } = 100;
+    public int Opacity { get; set; } = 0;
 }
 
 // Accent State enum

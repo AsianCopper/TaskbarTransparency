@@ -4,19 +4,27 @@ public class SettingsForm : Form
 {
     private Settings settings;
     private Action<Settings> onSettingsChanged;
+
+    private static readonly AccentState[] StyleMap =
+    {
+        AccentState.ACCENT_ENABLE_TRANSPARENTGRADIENT, // "Fully Transparent"
+        AccentState.ACCENT_ENABLE_GRADIENT,             // "Gradient"
+        AccentState.ACCENT_ENABLE_BLURBEHIND,           // "Blur Behind"
+        AccentState.ACCENT_ENABLE_ACRYLICBLURBEHIND,    // "Acrylic Blur"
+    };
     
-    private CheckBox chkEnabled;
-    private ComboBox cmbStyle;
-    private TrackBar trkOpacity;
-    private Label lblOpacityValue;
-    private Button btnApply;
-    private Button btnReset;
-    private Button btnClose;
-    
-    private Label lblStyle;
-    private Label lblOpacity;
-    private GroupBox grpPreview;
-    private Panel pnlPreview;
+    private CheckBox chkEnabled = null!;
+    private ComboBox cmbStyle = null!;
+    private TrackBar trkOpacity = null!;
+    private Label lblOpacityValue = null!;
+    private Button btnApply = null!;
+    private Button btnReset = null!;
+    private Button btnClose = null!;
+
+    private Label lblStyle = null!;
+    private Label lblOpacity = null!;
+    private GroupBox grpPreview = null!;
+    private Panel pnlPreview = null!;
 
     public SettingsForm(Settings currentSettings, Action<Settings> callback)
     {
@@ -77,20 +85,22 @@ public class SettingsForm : Form
         cmbStyle.Items.AddRange(new object[]
         {
             "Fully Transparent",
-            "Transparent Gradient",
+            "Gradient",
             "Blur Behind",
             "Acrylic Blur"
         });
         cmbStyle.SelectedIndexChanged += (s, e) =>
         {
-            settings.AccentState = (AccentState)(cmbStyle.SelectedIndex + 1);
+            int idx = cmbStyle.SelectedIndex;
+            if (idx >= 0 && idx < StyleMap.Length)
+                settings.AccentState = StyleMap[idx];
             UpdatePreview();
         };
 
         // Opacity slider
         lblOpacity = new Label
         {
-            Text = "Opacity Level:",
+            Text = "Opacity:",
             Location = new Point(20, 100),
             Size = new Size(150, 25),
             TextAlign = ContentAlignment.MiddleLeft
@@ -107,8 +117,8 @@ public class SettingsForm : Form
         trkOpacity.ValueChanged += (s, e) =>
         {
             settings.Opacity = trkOpacity.Value;
-            settings.GradientColor = (uint)((255 - trkOpacity.Value) << 24 | 0xFFFFFF);
-            lblOpacityValue.Text = $"{((255 - trkOpacity.Value) * 100 / 255)}%";
+            settings.GradientColor = (uint)(trkOpacity.Value << 24 | 0xFFFFFF);
+            lblOpacityValue.Text = $"{(trkOpacity.Value * 100 / 255)}%";
             UpdatePreview();
         };
 
@@ -203,21 +213,14 @@ public class SettingsForm : Form
     private void LoadSettings()
     {
         chkEnabled.Checked = settings.Enabled;
-        
-        // Map AccentState to combo box index
-        int styleIndex = settings.AccentState switch
-        {
-            AccentState.ACCENT_ENABLE_GRADIENT => 0,
-            AccentState.ACCENT_ENABLE_TRANSPARENTGRADIENT => 1,
-            AccentState.ACCENT_ENABLE_BLURBEHIND => 2,
-            AccentState.ACCENT_ENABLE_ACRYLICBLURBEHIND => 3,
-            _ => 1
-        };
-        cmbStyle.SelectedIndex = styleIndex;
 
-        // Calculate opacity from gradient color
+        // Map AccentState to combo box index
+        int styleIndex = Array.IndexOf(StyleMap, settings.AccentState);
+        cmbStyle.SelectedIndex = styleIndex < 0 ? 0 : styleIndex;
+
+        // Calculate opacity from gradient color alpha
         int alpha = (int)((settings.GradientColor >> 24) & 0xFF);
-        trkOpacity.Value = 255 - alpha;
+        trkOpacity.Value = alpha;
         lblOpacityValue.Text = $"{(alpha * 100 / 255)}%";
 
         UpdateControls();
@@ -243,16 +246,16 @@ public class SettingsForm : Form
             return;
         }
 
-        int alpha = 255 - trkOpacity.Value;
+        int alpha = trkOpacity.Value;
         Color previewColor;
 
         switch (cmbStyle.SelectedIndex)
         {
-            case 0: // Gradient - solid color with transparency
+            case 0: // Fully Transparent
                 previewColor = Color.FromArgb(alpha, 0, 120, 215);
                 break;
-            case 1: // Transparent gradient
-                previewColor = Color.FromArgb(alpha / 2, 0, 120, 215);
+            case 1: // Gradient
+                previewColor = Color.FromArgb(Math.Min(alpha + 50, 255), 0, 120, 215);
                 break;
             case 2: // Blur
                 previewColor = Color.FromArgb(Math.Max(alpha, 100), 200, 200, 200);
